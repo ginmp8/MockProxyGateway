@@ -4,7 +4,7 @@
 
 MockProxyGateway is a lightweight, configuration-driven service virtualization gateway for .NET 10 and ASP.NET Core. Its goal is to let developers exercise real application flows even when external HTTP dependencies are unavailable, without replacing every integration with a mock or changing business logic.
 
-> **Project status: development preview.** Follow [issue #1](https://github.com/ginmp8/MockProxyGateway/issues/1) and [draft PR #2](https://github.com/ginmp8/MockProxyGateway/pull/2). Core, the optional host, integration tests, schema and CI are implemented. [CI run 46168856573](https://github.com/ginmp8/MockProxyGateway/actions/runs/46168856573) verified 1,258 tests, package inspection, local-feed consumption (including optional host policies), the pinned example and standalone Docker on commit `8d885e0`. The PR checkpoint records current-HEAD acceptance. No public package has been published; this is a non-production test/integration tool.
+> **Project status: development preview.** Follow [issue #1](https://github.com/ginmp8/MockProxyGateway/issues/1) and [draft PR #2](https://github.com/ginmp8/MockProxyGateway/pull/2). Core, the optional host, integration tests, schema and CI are implemented. [CI run 46184759124](https://github.com/ginmp8/MockProxyGateway/actions/runs/46184759124) verified 1,262 tests, package inspection, local-feed consumption (including optional host policies), the pinned example and standalone Docker on commit `4d66c6c`. The PR checkpoint records current-HEAD acceptance. No public package has been published; this is a non-production test/integration tool.
 
 ## Why MockProxyGateway?
 

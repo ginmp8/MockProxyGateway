@@ -5,8 +5,8 @@ contains a single reusable Core package, an optional standalone host, five rule
 source paths, deterministic matching, mock responses, guarded YARP transport,
 atomic rule reload, schema, samples, and executable acceptance checks.
 
-[CI run 46168856573](https://github.com/ginmp8/MockProxyGateway/actions/runs/46168856573)
-for commit 8d885e064edda8b6fca979f067f6f4ccb7bf79f9: 1,258 tests passed, none failed or skipped;
+[CI run 46184759124](https://github.com/ginmp8/MockProxyGateway/actions/runs/46184759124)
+for commit 4d66c6c0f444b6a300372a43f3a5216d1d859181: 1,262 tests passed, none failed or skipped;
 locked restore, Release build, dependency audit, schema, pinned sample curl,
 package content and runtime license inspection, local-feed consumer (including
 optional host policies), standalone Docker smoke and lockfile enforcement passed.

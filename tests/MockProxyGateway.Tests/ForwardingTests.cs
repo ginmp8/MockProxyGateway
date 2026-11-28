@@ -528,6 +528,68 @@ public sealed class ForwardingTests
         Assert.Equal(2, Volatile.Read(ref calls));
     }
 
+    [Theory]
+    [InlineData("GET", "a/resource/fixed", null, 201, "primary", "/primary/resource/fixed", "upstream")]
+    [InlineData("GET", "a/resource/fixed", "service", 202, null, null, "service-rule")]
+    [InlineData("GET", "a/resource/fixed", "endpoint", 200, null, null, "endpoint-rule")]
+    [InlineData("GET", "a/resource/default", "service", 203, null, null, "endpoint-default")]
+    [InlineData("GET", "a/resource/other", null, 201, "lower", "/lower/resource/other", "upstream")]
+    [InlineData("POST", "a/resource/fixed", null, 201, "lower", "/lower/resource/fixed", "upstream")]
+    [InlineData("GET", "b/resource/fixed", null, 404, null, null, "")]
+    [InlineData("GET", "b/resource/fixed", "endpoint", 200, null, null, "endpoint-rule")]
+    [InlineData("GET", "b/resource/other", null, 201, "lower", "/lower/resource/other", "upstream")]
+    public async Task SelectedEndpointNeverFallsThroughToLowerRankedGroup(string method, string path,
+        string? scenario, int status, string? destination, string? target, string expectedBody)
+    {
+        await using var primary = await Upstream.StartAsync();
+        await using var lower = await Upstream.StartAsync();
+        var rules = JsonNode.Parse("""
+            {"schemaVersion":1,"destinations":{"primary":{"baseUrl":"http://127.0.0.1/"},
+              "lower":{"baseUrl":"http://127.0.0.1/"}},
+              "services":{
+                "a":{"default":{"mode":"proxy","destination":"primary"},"rules":[
+                  {"id":"service","priority":10,"conditions":{"source":"header","key":"X-Test-Scenario","operator":"equals","value":"service"},
+                   "action":{"mode":"mock","response":{"statusCode":202,"text":"service-rule"}}}],
+                  "endpoints":[
+                    {"method":"*","path":"/resource/fixed","default":{"mode":"proxy","destination":"lower"}},
+                    {"method":"GET","path":"/resource/{id}","default":{"mode":"proxy","destination":"lower"}},
+                    {"method":"GET","path":"/resource/fixed","rules":[
+                      {"id":"endpoint","priority":1,"conditions":{"source":"header","key":"X-Test-Scenario","operator":"equals","value":"endpoint"},
+                       "action":{"mode":"mock","response":{"statusCode":200,"text":"endpoint-rule"}}}]},
+                    {"method":"GET","path":"/resource/default","default":{"mode":"mock","response":{"statusCode":203,"text":"endpoint-default"}}}]},
+                "b":{"endpoints":[
+                    {"method":"GET","path":"/resource/{**rest}","default":{"mode":"proxy","destination":"lower"}},
+                    {"method":"GET","path":"/resource/fixed","rules":[
+                      {"id":"endpoint","priority":1,"conditions":{"source":"header","key":"X-Test-Scenario","operator":"equals","value":"endpoint"},
+                       "action":{"mode":"mock","response":{"statusCode":200,"text":"endpoint-rule"}}}]}]}}}
+            """)!;
+        rules["destinations"]!["primary"]!["baseUrl"] = primary.BaseUrl + "primary/";
+        rules["destinations"]!["lower"]!["baseUrl"] = lower.BaseUrl + "lower/";
+        await using var gateway = await StartGatewayAsync(rules, primary, configure: options =>
+            options.AllowedDestinationAuthorities = [new Uri(primary.BaseUrl).Authority, new Uri(lower.BaseUrl).Authority]);
+        using var client = gateway.GetTestClient();
+        var ct = TestContext.Current.CancellationToken;
+        using var request = CreateRequest(method, "/mock-proxy/" + path, null, scenario);
+        using var response = await client.SendAsync(request, ct);
+        Assert.Equal((HttpStatusCode)status, response.StatusCode);
+        Assert.Equal(expectedBody, await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal(destination == "primary" ? 1 : 0, primary.Requests.Count);
+        Assert.Equal(destination == "lower" ? 1 : 0, lower.Requests.Count);
+        if (destination is null)
+        {
+            Assert.False(response.Headers.Contains("X-Upstream"));
+            if (status != 404)
+                Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+        }
+        else
+        {
+            var forwarded = Assert.Single(destination == "primary" ? primary.Requests : lower.Requests);
+            Assert.Equal(target, forwarded.Target);
+            Assert.Equal(method, forwarded.Method);
+            Assert.Equal("from-upstream", response.Headers.GetValues("X-Upstream").Single());
+        }
+    }
+
     [Fact]
     public async Task ConcurrentRequestsAndHotRuleChangesRemainIsolated()
     {
