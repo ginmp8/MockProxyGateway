@@ -1041,7 +1041,19 @@ public sealed class ForwardingTests
                 {
                     var temporary = data + ".next";
                     Directory.CreateSymbolicLink(temporary, generation);
-                    File.Move(temporary, data, overwrite: true);
+                    // File.Move treats a symlink to a directory as a directory on
+                    // Linux and cannot replace it. GNU mv -T renames the link itself
+                    // within the same parent, without following the target directory.
+                    using var replace = Process.Start(new ProcessStartInfo("mv")
+                    {
+                        UseShellExecute = false,
+                        ArgumentList = { "-Tf", "--", temporary, data }
+                    }) ?? throw new InvalidOperationException("Could not start the projected-volume rename.");
+                    await replace.WaitForExitAsync(ct);
+                    Assert.Equal(0, replace.ExitCode);
+                    Assert.Equal(generation, new DirectoryInfo(data).LinkTarget);
+                    Assert.Equal(Path.Combine("..data", "rules.json"), new FileInfo(visible).LinkTarget);
+                    Assert.Equal(json, await File.ReadAllTextAsync(visible, ct));
                 }
             }
         }
