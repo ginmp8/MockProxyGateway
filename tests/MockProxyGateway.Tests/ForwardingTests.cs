@@ -107,6 +107,11 @@ public sealed class ForwardingTests
                 Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
                 Assert.False(response.Headers.Contains("X-Upstream"));
             }
+            if (expectedBody is null && expectedUpstream is null)
+            {
+                Assert.Equal("", await response.Content.ReadAsStringAsync(ct));
+                Assert.False(response.Headers.Contains("X-Upstream"));
+            }
             if (retryAfter is not null)
                 Assert.Equal(retryAfter, response.Headers.GetValues("Retry-After").Single());
             Assert.Equal(before + (expectedUpstream is null ? 0 : 1), upstream.Requests.Count);
@@ -2666,6 +2671,78 @@ public sealed class ForwardingTests
         using var health = await client.GetAsync("/health", ct);
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
         Assert.Single(upstream.Requests);
+    }
+
+    [Theory]
+    [InlineData("unapproved-authority")]
+    [InlineData("unknown-reference")]
+    [InlineData("unsafe-rewrite")]
+    public async Task InvalidDestinationReloadRetainsMockAndCannotReachUnapprovedUpstream(string failure)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var approved = await Upstream.StartAsync();
+        await using var forbidden = await Upstream.StartAsync();
+        using var capture = new CaptureProvider();
+        var rules = JsonNode.Parse("""
+            {"schemaVersion":1,"destinations":{"real":{"baseUrl":"http://127.0.0.1/"}},
+             "services":{"a":{"default":{"mode":"mock","response":{"statusCode":202,"text":"retained"}}}}}
+            """)!;
+        rules["destinations"]!["real"]!["baseUrl"] = approved.BaseUrl;
+        var published = rules.ToJsonString();
+        await using var gateway = await StartGatewayAsync(rules, approved,
+            provider: () => System.Text.Json.JsonElement.Parse(Volatile.Read(ref published)), capture: capture);
+        using var client = gateway.GetTestClient();
+
+        // Establish the original observable action before trying to replace it.
+        await AssertRetainedAsync();
+        var corrected = rules.DeepClone();
+        corrected["services"]!["a"]!["default"] = JsonNode.Parse("""{"mode":"proxy","destination":"real"}""");
+        var invalid = corrected.DeepClone();
+        switch (failure)
+        {
+            case "unapproved-authority":
+                invalid["destinations"]!["real"]!["baseUrl"] = forbidden.BaseUrl;
+                break;
+            case "unknown-reference":
+                invalid["services"]!["a"]!["default"]!["destination"] = "unknown";
+                break;
+            case "unsafe-rewrite":
+                invalid["services"]!["a"]!["default"]!["pathRewrite"] = "/safe/%2e%2e/escape";
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(failure));
+        }
+        Volatile.Write(ref published, invalid.ToJsonString());
+        // Observe rejection of the candidate, not merely a request that races polling.
+        await WaitForGatewayLogAsync(capture, "Gateway configuration reload rejected; retaining version 1.", "", ct);
+        await AssertRetainedAsync();
+
+        Volatile.Write(ref published, corrected.ToJsonString());
+        await WaitForGatewayLogAsync(capture, "Gateway configuration version 2 activated.", "", ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/mock-proxy/a/check?case=reload");
+        Assert.True(request.Headers.TryAddWithoutValidation("Authorization", "Bearer synthetic-reload-token"));
+        using var response = await client.SendAsync(request, ct);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("upstream", await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal("from-upstream", Assert.Single(response.Headers.GetValues("X-Upstream")));
+        var observed = Assert.Single(approved.Requests);
+        Assert.Equal("/check?case=reload", observed.Target);
+        Assert.Equal("GET", observed.Method);
+        Assert.Equal("Bearer synthetic-reload-token", observed.Authorization);
+        Assert.Empty(forbidden.Requests);
+
+        async Task AssertRetainedAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/mock-proxy/a/check?case=reload");
+            Assert.True(request.Headers.TryAddWithoutValidation("Authorization", "Bearer synthetic-reload-token"));
+            using var response = await client.SendAsync(request, ct);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            Assert.Equal("retained", await response.Content.ReadAsStringAsync(ct));
+            Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+            Assert.False(response.Headers.Contains("X-Upstream"));
+            Assert.Empty(approved.Requests);
+            Assert.Empty(forbidden.Requests);
+        }
     }
 
     [Fact]

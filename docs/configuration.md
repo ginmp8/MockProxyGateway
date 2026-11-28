@@ -76,7 +76,7 @@ Every source compiles through the same validator. Serialized documents must be
 valid Unicode and fit the 4 MiB UTF-8 document limit before parsing, including
 leading/trailing whitespace in explicit configuration sources. Unpaired UTF-16
 surrogates are rejected, never silently replaced with U+FFFD. An invalid enabled startup fails.
-Invalid reload retains the prior snapshot; rejected unchanged semantic-validation candidates are coalesced. Transient I/O or access failures retry at the existing polling cadence without repeated failure logs.
+Invalid reload retains the prior snapshot; rejected unchanged semantic-validation candidates are coalesced. Destination permissions, references and path rewrites are revalidated on reload, using the same startup admission rules; an invalid replacement cannot change the selected action or introduce an unapproved destination. Transient I/O or access failures retry at the existing polling cadence without repeated failure logs.
 Use atomic replacement (write a new file then rename it into place), especially on
 mounted files. The runtime captures fixture bytes with the rule snapshot; edit the
 rule document to refresh an already active fixture. A temporarily unavailable fixture in a rejected candidate is retried without another rule edit. Kubernetes
